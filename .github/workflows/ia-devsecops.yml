@@ -1,226 +1,46 @@
-name: IA - Analyse DevSecOps
+Rôle : Ingénieur senior cybersécurité DevSecOps .NET 10 / C#.
 
-on:
-  workflow_dispatch:
+Mission : Analyse les trois fichiers fournis :
+Program.cs, DevSecOpsDemo.csproj et openapi.json.
 
-permissions:
-  contents: read
+Réponds en quatre parties :
 
-jobs:
-  analyse-ia:
-    name: Analyse de sécurité avec Qwen
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+1. [SAST]
+Identifie les vulnérabilités présentes dans le code.
+Pour chacune, indique :
+- Le fichier et la ligne concernés.
+- La gravité.
+- Une explication du risque.
+- Une proposition de code corrigé.
 
-    steps:
+2. [SCA]
+Analyse les dépendances NuGet.
+Identifie les bibliothèques potentiellement vulnérables,
+directes et indirectes.
 
-      # --------------------------------
-      # 1. Récupération du code
-      # --------------------------------
+Indique les CVE uniquement si elles sont connues avec certitude.
+N'invente jamais de CVE ni de versions corrigées.
+Précise lorsqu'une vérification avec NuGet Audit est nécessaire.
 
-      - name: Récupérer le dépôt
-        uses: actions/checkout@v4
+3. [DAST logique]
+Analyse les routes décrites dans OpenAPI et le code fourni.
 
-      # --------------------------------
-      # 2. Vérification des ressources
-      # --------------------------------
+Recherche :
+- Les routes potentiellement accessibles sans authentification.
+- Les données sensibles potentiellement exposées.
+- Les problèmes de sécurité visibles dans les routes.
 
-      - name: Vérifier les ressources
-        run: |
-          echo "===== CPU ====="
-          nproc
+Ne prétends pas avoir exécuté de requêtes HTTP.
+Ne déduis pas l'absence d'en-têtes HTTP uniquement du fichier OpenAPI.
 
-          echo "===== RAM ====="
-          free -h
+4. [Plan d'action]
+Propose les trois corrections prioritaires
+à réaliser dans une Pull Request Azure DevOps.
 
-          echo "===== DISQUE ====="
-          df -h .
+Pour chaque correction, indique :
+- Le problème.
+- La modification proposée.
+- La manière de vérifier la correction.
 
-      # --------------------------------
-      # 3. Installation Ollama
-      # --------------------------------
-
-      - name: Installer Ollama
-        run: |
-          set -e
-
-          curl -fsSL https://ollama.com/install.sh \
-            -o install-ollama.sh
-
-          sh install-ollama.sh
-
-          ollama --version
-
-      # --------------------------------
-      # 4. Démarrage Ollama
-      # --------------------------------
-
-      - name: Démarrer Ollama
-        run: |
-          set -e
-
-          ollama serve > ollama.log 2>&1 &
-
-          echo "Attente du serveur Ollama..."
-
-          for i in {1..30}; do
-            if curl -fsS \
-              http://localhost:11434/api/tags \
-              > /dev/null; then
-
-              echo "Ollama disponible"
-              exit 0
-            fi
-
-            sleep 2
-          done
-
-          echo "Erreur : Ollama indisponible"
-          cat ollama.log
-          exit 1
-
-      # --------------------------------
-      # 5. Téléchargement du modèle
-      # --------------------------------
-
-      - name: Télécharger Qwen2.5-Coder
-        run: |
-          ollama pull qwen2.5-coder:1.5b
-
-      # --------------------------------
-      # 6. Analyse du code C#
-      # --------------------------------
-
-      - name: Analyser Program.cs avec IA
-        timeout-minutes: 15
-        run: |
-          mkdir -p ia-reports
-
-          python3 - <<'PY'
-          import json
-          import pathlib
-          import urllib.request
-
-          # Recherche du fichier Program.cs
-          fichiers = list(
-              pathlib.Path(".").rglob("Program.cs")
-          )
-
-          fichiers = [
-              f for f in fichiers
-              if ".git" not in f.parts
-          ]
-
-          if not fichiers:
-              raise SystemExit(
-                  "Erreur : aucun Program.cs trouvé"
-              )
-
-          source = fichiers[0]
-
-          print("Fichier analysé :", source)
-
-          code = source.read_text(
-              encoding="utf-8"
-          )
-
-          # Prompt de sécurité
-          prompt = """
-          Tu es un expert DevSecOps spécialisé
-          dans la sécurité des applications C# et .NET.
-
-          Analyse le code fourni.
-
-          Recherche les vulnérabilités suivantes :
-
-          1. Mots de passe écrits en dur.
-          2. Clés API écrites en dur.
-          3. Algorithmes cryptographiques faibles
-             comme MD5.
-          4. Données sensibles affichées dans les logs.
-          5. Routes API potentiellement non protégées.
-          6. Autres problèmes de sécurité visibles.
-
-          Pour chaque problème détecté, indique :
-
-          - Le type de vulnérabilité.
-          - Le code concerné.
-          - Le niveau de gravité.
-          - Une explication simple.
-          - Une correction possible en C#.
-
-          N'invente pas de vulnérabilités.
-          Si un problème ne peut pas être confirmé,
-          indique qu'une vérification est nécessaire.
-
-          Réponds uniquement en français.
-
-          CODE C# :
-          """ + code
-
-          payload = json.dumps({
-              "model": "qwen2.5-coder:1.5b",
-              "prompt": prompt,
-              "stream": False,
-              "options": {
-                  "temperature": 0,
-                  "num_ctx": 8192,
-                  "num_predict": 2048
-              }
-          }).encode("utf-8")
-
-          request = urllib.request.Request(
-              "http://localhost:11434/api/generate",
-              data=payload,
-              headers={
-                  "Content-Type": "application/json"
-              },
-              method="POST"
-          )
-
-          with urllib.request.urlopen(
-              request,
-              timeout=600
-          ) as response:
-              result = json.load(response)
-
-          rapport = result.get("response", "")
-
-          if not rapport.strip():
-              raise SystemExit(
-                  "Erreur : réponse IA vide"
-              )
-
-          rapport_final = (
-              "ANALYSE DE SECURITE PAR IA\n"
-              "========================\n\n"
-              f"Modele : qwen2.5-coder:1.5b\n"
-              f"Fichier : {source}\n\n"
-              "RESULTATS\n"
-              "=========\n\n"
-              + rapport
-          )
-
-          pathlib.Path(
-              "ia-reports/rapport-ia.txt"
-          ).write_text(
-              rapport_final,
-              encoding="utf-8"
-          )
-
-          print("Rapport généré avec succès.")
-          print(rapport_final)
-
-          PY
-
-      # --------------------------------
-      # 7. Publication du rapport
-      # --------------------------------
-
-      - name: Publier le rapport IA
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Rapport-IA-DevSecOps
-          path: ia-reports/
-          if-no-files-found: warn
+Distingue les vulnérabilités confirmées des risques à vérifier.
+Réponds en français.
