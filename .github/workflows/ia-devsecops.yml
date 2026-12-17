@@ -1,46 +1,324 @@
-Rôle : Ingénieur senior cybersécurité DevSecOps .NET 10 / C#.
+name: IA - Analyse DevSecOps SAST SCA DAST
 
-Mission : Analyse les trois fichiers fournis :
-Program.cs, DevSecOpsDemo.csproj et openapi.json.
+on:
+  workflow_dispatch:
 
-Réponds en quatre parties :
+permissions:
+  contents: read
 
-1. [SAST]
-Identifie les vulnérabilités présentes dans le code.
-Pour chacune, indique :
-- Le fichier et la ligne concernés.
-- La gravité.
-- Une explication du risque.
-- Une proposition de code corrigé.
+jobs:
+  analyse-ia:
+    name: Analyse IA avec Qwen
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
 
-2. [SCA]
-Analyse les dépendances NuGet.
-Identifie les bibliothèques potentiellement vulnérables,
-directes et indirectes.
+    steps:
 
-Indique les CVE uniquement si elles sont connues avec certitude.
-N'invente jamais de CVE ni de versions corrigées.
-Précise lorsqu'une vérification avec NuGet Audit est nécessaire.
+      # --------------------------------
+      # 1. Récupération du dépôt
+      # --------------------------------
 
-3. [DAST logique]
-Analyse les routes décrites dans OpenAPI et le code fourni.
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
 
-Recherche :
-- Les routes potentiellement accessibles sans authentification.
-- Les données sensibles potentiellement exposées.
-- Les problèmes de sécurité visibles dans les routes.
+      # --------------------------------
+      # 2. Vérification des ressources
+      # --------------------------------
 
-Ne prétends pas avoir exécuté de requêtes HTTP.
-Ne déduis pas l'absence d'en-têtes HTTP uniquement du fichier OpenAPI.
+      - name: Vérifier les ressources
+        run: |
+          echo "===== CPU ====="
+          nproc
 
-4. [Plan d'action]
-Propose les trois corrections prioritaires
-à réaliser dans une Pull Request Azure DevOps.
+          echo "===== RAM ====="
+          free -h
 
-Pour chaque correction, indique :
-- Le problème.
-- La modification proposée.
-- La manière de vérifier la correction.
+          echo "===== DISQUE ====="
+          df -h .
 
-Distingue les vulnérabilités confirmées des risques à vérifier.
-Réponds en français.
+      # --------------------------------
+      # 3. Installation Ollama
+      # --------------------------------
+
+      - name: Installer Ollama
+        run: |
+          set -e
+
+          curl -fsSL https://ollama.com/install.sh \
+            -o install-ollama.sh
+
+          sh install-ollama.sh
+
+          ollama --version
+
+      # --------------------------------
+      # 4. Démarrage Ollama
+      # --------------------------------
+
+      - name: Démarrer Ollama
+        run: |
+          set -e
+
+          ollama serve > ollama.log 2>&1 &
+
+          echo "Attente du serveur Ollama..."
+
+          for i in {1..30}; do
+            if curl -fsS \
+              http://localhost:11434/api/tags \
+              > /dev/null; then
+              echo "Ollama disponible"
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Erreur : Ollama indisponible"
+          cat ollama.log
+          exit 1
+
+      # --------------------------------
+      # 5. Téléchargement du modèle IA
+      # --------------------------------
+
+      - name: Télécharger Qwen2.5-Coder
+        run: |
+          ollama pull qwen2.5-coder:1.5b
+
+      # --------------------------------
+      # 6. Préparation des fichiers
+      # --------------------------------
+
+      - name: Préparer les fichiers à analyser
+        run: |
+          mkdir -p ia-reports
+
+          echo "===== FICHIERS DISPONIBLES ====="
+
+          find . -name "Program.cs"
+          find . -name "*.csproj"
+          find . -name "*openapi*.json"
+
+      # --------------------------------
+      # 7. Analyse SAST + SCA + DAST logique
+      # --------------------------------
+
+      - name: Analyse DevSecOps avec IA
+        timeout-minutes: 20
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import urllib.request
+
+          # --------------------------------
+          # Recherche des fichiers
+          # --------------------------------
+
+          racine = pathlib.Path(".")
+
+          def trouver_fichier(nom):
+              fichiers = [
+                  f for f in racine.rglob(nom)
+                  if ".git" not in f.parts
+                  and "bin" not in f.parts
+                  and "obj" not in f.parts
+              ]
+
+              if not fichiers:
+                  raise SystemExit(
+                      f"Erreur : fichier {nom} introuvable"
+                  )
+
+              return fichiers[0]
+
+          program = trouver_fichier("Program.cs")
+          csproj = trouver_fichier("DevSecOpsDemo.csproj")
+
+          # Recherche du fichier OpenAPI
+          openapi_files = [
+              f for f in racine.rglob("*.json")
+              if "openapi" in f.name.lower()
+              and ".git" not in f.parts
+          ]
+
+          if not openapi_files:
+              raise SystemExit(
+                  "Erreur : fichier OpenAPI introuvable"
+              )
+
+          openapi = openapi_files[0]
+
+          print("Program.cs :", program)
+          print("Projet :", csproj)
+          print("OpenAPI :", openapi)
+
+          # --------------------------------
+          # Lecture des fichiers
+          # --------------------------------
+
+          code = program.read_text(encoding="utf-8")
+          dependances = csproj.read_text(encoding="utf-8")
+          routes = openapi.read_text(encoding="utf-8")
+
+          # --------------------------------
+          # Prompt DevSecOps unifié
+          # --------------------------------
+
+          prompt = """
+          Rôle : Ingénieur senior cybersécurité
+          DevSecOps .NET 10 / C#.
+
+          Mission :
+          Analyse les trois fichiers fournis :
+          Program.cs, DevSecOpsDemo.csproj et OpenAPI.
+
+          Réponds en quatre parties.
+
+          (1) [SAST]
+
+          Identifie chaque vulnérabilité présente
+          dans le code C#.
+
+          Pour chaque problème :
+          - Fichier concerné.
+          - Ligne concernée si identifiable.
+          - Niveau de gravité.
+          - Explication du risque.
+          - Proposition de code corrigé.
+
+          (2) [SCA]
+
+          Analyse les bibliothèques NuGet.
+
+          Identifie :
+          - Les dépendances directes potentiellement vulnérables.
+          - Les dépendances transitives potentiellement vulnérables.
+          - Les CVE connues, uniquement si elles sont certaines.
+          - Les corrections possibles.
+
+          N'invente jamais de CVE.
+          Signale les informations qui nécessitent
+          une vérification avec NuGet Audit.
+
+          (3) [DAST logique]
+
+          Analyse les routes de l'API.
+
+          Recherche :
+          - Les routes potentiellement sans authentification.
+          - Les données sensibles potentiellement exposées.
+          - Les problèmes de sécurité visibles dans le code.
+
+          Ne prétends pas avoir exécuté de requêtes HTTP.
+          Ne déduis pas l'absence d'en-têtes HTTP
+          uniquement du fichier OpenAPI.
+
+          (4) [Plan d'action]
+
+          Propose les trois corrections prioritaires
+          pour une Pull Request Azure DevOps.
+
+          Pour chaque correction :
+          - Explique le problème.
+          - Propose la modification.
+          - Indique comment vérifier la correction.
+
+          Distingue les problèmes confirmés
+          des risques à vérifier.
+
+          Réponds en français.
+
+          =========================
+          FICHIER 1 : Program.cs
+          =========================
+          """ + code + """
+
+          =========================
+          FICHIER 2 : DevSecOpsDemo.csproj
+          =========================
+          """ + dependances + """
+
+          =========================
+          FICHIER 3 : OpenAPI
+          =========================
+          """ + routes
+
+          # --------------------------------
+          # Appel du modèle Ollama
+          # --------------------------------
+
+          payload = json.dumps({
+              "model": "qwen2.5-coder:1.5b",
+              "prompt": prompt,
+              "stream": False,
+              "options": {
+                  "temperature": 0,
+                  "num_ctx": 8192,
+                  "num_predict": 3000
+              }
+          }).encode("utf-8")
+
+          request = urllib.request.Request(
+              "http://localhost:11434/api/generate",
+              data=payload,
+              headers={
+                  "Content-Type": "application/json"
+              },
+              method="POST"
+          )
+
+          with urllib.request.urlopen(
+              request,
+              timeout=900
+          ) as response:
+              result = json.load(response)
+
+          rapport = result.get("response", "")
+
+          if not rapport.strip():
+              raise SystemExit(
+                  "Erreur : réponse IA vide"
+              )
+
+          # --------------------------------
+          # Génération du rapport
+          # --------------------------------
+
+          rapport_final = (
+              "ANALYSE DEVSECOPS PAR IA\n"
+              "=======================\n\n"
+              "Modèle : Qwen2.5-Coder 1.5B\n"
+              "Exécution : GitHub Actions + Ollama\n\n"
+              "Fichiers analysés :\n"
+              f"- {program}\n"
+              f"- {csproj}\n"
+              f"- {openapi}\n\n"
+              "RESULTATS\n"
+              "=========\n\n"
+              + rapport
+          )
+
+          pathlib.Path(
+              "ia-reports/rapport-ia-devsecops.txt"
+          ).write_text(
+              rapport_final,
+              encoding="utf-8"
+          )
+
+          print("Rapport IA généré.")
+          print(rapport_final)
+
+          PY
+
+      # --------------------------------
+      # 8. Publication du rapport
+      # --------------------------------
+
+      - name: Publier le rapport IA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rapport-IA-DevSecOps
+          path: ia-reports/
+          if-no-files-found: warn
