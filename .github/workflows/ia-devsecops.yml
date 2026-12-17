@@ -13,7 +13,42 @@ jobs:
     timeout-minutes: 40
 
     steps:
+      - name: Installer .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.x'
 
+      - name: Générer le fichier OpenAPI
+        run: |
+          set -e
+
+          dotnet restore DevSecOpsDemo.csproj
+          dotnet build DevSecOpsDemo.csproj --configuration Release --no-restore
+
+          ASPNETCORE_ENVIRONMENT=Development \
+          ASPNETCORE_URLS=http://127.0.0.1:8080 \
+          dotnet run \
+            --project DevSecOpsDemo.csproj \
+            --configuration Release \
+            --no-build \
+            --no-launch-profile \
+            > api.log 2>&1 &
+
+          echo "Attente du démarrage de l'API..."
+
+          for i in {1..30}; do
+            if curl -fsS \
+              http://127.0.0.1:8080/openapi/v1.json \
+              -o openapi.json; then
+              echo "OpenAPI généré."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Impossible de récupérer OpenAPI."
+          cat api.log
+          exit 1
       # --------------------------------
       # 1. Récupération du dépôt
       # --------------------------------
