@@ -13,42 +13,7 @@ jobs:
     timeout-minutes: 40
 
     steps:
-      - name: Installer .NET 10
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.x'
 
-      - name: Générer le fichier OpenAPI
-        run: |
-          set -e
-
-          dotnet restore DevSecOpsDemo.csproj
-          dotnet build DevSecOpsDemo.csproj --configuration Release --no-restore
-
-          ASPNETCORE_ENVIRONMENT=Development \
-          ASPNETCORE_URLS=http://127.0.0.1:8080 \
-          dotnet run \
-            --project DevSecOpsDemo.csproj \
-            --configuration Release \
-            --no-build \
-            --no-launch-profile \
-            > api.log 2>&1 &
-
-          echo "Attente du démarrage de l'API..."
-
-          for i in {1..30}; do
-            if curl -fsS \
-              http://127.0.0.1:8080/openapi/v1.json \
-              -o openapi.json; then
-              echo "OpenAPI généré."
-              exit 0
-            fi
-            sleep 2
-          done
-
-          echo "Impossible de récupérer OpenAPI."
-          cat api.log
-          exit 1
       # --------------------------------
       # 1. Récupération du dépôt
       # --------------------------------
@@ -57,7 +22,16 @@ jobs:
         uses: actions/checkout@v4
 
       # --------------------------------
-      # 2. Vérification des ressources
+      # 2. Installation .NET 10
+      # --------------------------------
+
+      - name: Installer .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.x'
+
+      # --------------------------------
+      # 3. Vérification des ressources
       # --------------------------------
 
       - name: Vérifier les ressources
@@ -72,14 +46,80 @@ jobs:
           df -h .
 
       # --------------------------------
-      # 3. Installation Ollama
+      # 4. Génération OpenAPI
+      # --------------------------------
+
+      - name: Générer le fichier OpenAPI
+        run: |
+          set -e
+
+          echo "Recherche du projet .NET..."
+
+          PROJECT=$(find . \
+            -name "DevSecOpsDemo.csproj" \
+            -not -path "*/obj/*" \
+            -not -path "*/bin/*" \
+            -print -quit)
+
+          if [ -z "$PROJECT" ]; then
+            echo "Erreur : projet .csproj introuvable"
+            find . -name "*.csproj"
+            exit 1
+          fi
+
+          echo "Projet trouvé : $PROJECT"
+
+          echo "Restauration des dépendances..."
+          dotnet restore "$PROJECT"
+
+          echo "Compilation..."
+          dotnet build "$PROJECT" \
+            --configuration Release \
+            --no-restore
+
+          echo "Démarrage de l'API..."
+
+          ASPNETCORE_ENVIRONMENT=Development \
+          ASPNETCORE_URLS=http://127.0.0.1:8080 \
+          dotnet run \
+            --project "$PROJECT" \
+            --configuration Release \
+            --no-build \
+            --no-launch-profile \
+            > api.log 2>&1 &
+
+          echo "Attente du démarrage..."
+
+          for i in {1..30}; do
+
+            if curl -fsS \
+              http://127.0.0.1:8080/openapi/v1.json \
+              -o openapi.json; then
+
+              echo "OpenAPI généré."
+              ls -lh openapi.json
+              exit 0
+            fi
+
+            sleep 2
+          done
+
+          echo "Erreur : impossible de récupérer OpenAPI"
+          cat api.log
+          exit 1
+
+      # --------------------------------
+      # 5. Installation Ollama
       # --------------------------------
 
       - name: Installer Ollama
         run: |
           set -e
 
-          curl -fsSL https://ollama.com/install.sh \
+          echo "Installation Ollama..."
+
+          curl -fsSL \
+            https://ollama.com/install.sh \
             -o install-ollama.sh
 
           sh install-ollama.sh
@@ -87,7 +127,7 @@ jobs:
           ollama --version
 
       # --------------------------------
-      # 4. Démarrage Ollama
+      # 6. Démarrage Ollama
       # --------------------------------
 
       - name: Démarrer Ollama
@@ -99,12 +139,15 @@ jobs:
           echo "Attente du serveur Ollama..."
 
           for i in {1..30}; do
+
             if curl -fsS \
               http://localhost:11434/api/tags \
               > /dev/null; then
+
               echo "Ollama disponible"
               exit 0
             fi
+
             sleep 2
           done
 
@@ -113,44 +156,44 @@ jobs:
           exit 1
 
       # --------------------------------
-      # 5. Téléchargement du modèle IA
+      # 7. Téléchargement du modèle
       # --------------------------------
 
       - name: Télécharger Qwen2.5-Coder
         run: |
+          set -e
           ollama pull qwen2.5-coder:1.5b
 
       # --------------------------------
-      # 6. Préparation des fichiers
+      # 8. Préparation des fichiers
       # --------------------------------
 
-      - name: Préparer les fichiers à analyser
+      - name: Préparer les fichiers
         run: |
           mkdir -p ia-reports
 
-          echo "===== FICHIERS DISPONIBLES ====="
+          echo "===== FICHIERS ====="
 
           find . -name "Program.cs"
           find . -name "*.csproj"
-          find . -name "*openapi*.json"
+          find . -name "openapi.json"
 
       # --------------------------------
-      # 7. Analyse SAST + SCA + DAST logique
+      # 9. Analyse IA
       # --------------------------------
 
       - name: Analyse DevSecOps avec IA
         timeout-minutes: 20
         run: |
           python3 - <<'PY'
+
           import json
           import pathlib
           import urllib.request
 
-          # --------------------------------
-          # Recherche des fichiers
-          # --------------------------------
-
           racine = pathlib.Path(".")
+
+          # Recherche des fichiers
 
           def trouver_fichier(nom):
               fichiers = [
@@ -169,36 +212,24 @@ jobs:
 
           program = trouver_fichier("Program.cs")
           csproj = trouver_fichier("DevSecOpsDemo.csproj")
+          openapi = pathlib.Path("openapi.json")
 
-          # Recherche du fichier OpenAPI
-          openapi_files = [
-              f for f in racine.rglob("*.json")
-              if "openapi" in f.name.lower()
-              and ".git" not in f.parts
-          ]
-
-          if not openapi_files:
+          if not openapi.exists():
               raise SystemExit(
-                  "Erreur : fichier OpenAPI introuvable"
+                  "Erreur : openapi.json introuvable"
               )
-
-          openapi = openapi_files[0]
 
           print("Program.cs :", program)
           print("Projet :", csproj)
           print("OpenAPI :", openapi)
 
-          # --------------------------------
           # Lecture des fichiers
-          # --------------------------------
 
           code = program.read_text(encoding="utf-8")
           dependances = csproj.read_text(encoding="utf-8")
           routes = openapi.read_text(encoding="utf-8")
 
-          # --------------------------------
-          # Prompt DevSecOps unifié
-          # --------------------------------
+          # Prompt unifié
 
           prompt = """
           Rôle : Ingénieur senior cybersécurité
@@ -279,9 +310,7 @@ jobs:
           =========================
           """ + routes
 
-          # --------------------------------
-          # Appel du modèle Ollama
-          # --------------------------------
+          # Appel Ollama
 
           payload = json.dumps({
               "model": "qwen2.5-coder:1.5b",
@@ -316,9 +345,7 @@ jobs:
                   "Erreur : réponse IA vide"
               )
 
-          # --------------------------------
           # Génération du rapport
-          # --------------------------------
 
           rapport_final = (
               "ANALYSE DEVSECOPS PAR IA\n"
@@ -347,7 +374,7 @@ jobs:
           PY
 
       # --------------------------------
-      # 8. Publication du rapport
+      # 10. Publication du rapport
       # --------------------------------
 
       - name: Publier le rapport IA
